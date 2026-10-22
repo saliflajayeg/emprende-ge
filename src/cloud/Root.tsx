@@ -5,11 +5,15 @@ import AuthScreen from './AuthScreen'
 import CreateBusiness from './CreateBusiness'
 import CloudApp from './CloudApp'
 import PublicBooking from './PublicBooking'
+import Privacy from './Privacy'
 
 export default function Root() {
   const location = useLocation()
   const { user, loading: authLoading } = useAuth()
   const { businesses, loading: bizLoading } = useBusiness()
+
+  // Política de privacidad: pública, se puede leer antes de registrarse
+  if (location.pathname === '/privacidad') return <Privacy />
 
   // Página PÚBLICA de reservas (no requiere iniciar sesión)
   if (location.pathname.startsWith('/reservar/')) {

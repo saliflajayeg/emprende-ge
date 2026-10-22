@@ -8,6 +8,7 @@ import { legacySummary, importLegacy, type LegacySummary } from '../cloud/import
 import { fileToDataURL } from '../lib/image'
 import { BUSINESS_TYPES, MODULES, TOGGLEABLE, MODULE_DEPS, modulesFor, withDeps, type ModuleId } from '../modules'
 import { Card, Button, Field, Input, Select } from '../components/ui'
+import PrivacyCard from '../components/PrivacyCard'
 import { Storefront, Camera, BellRinging, UsersThree, DownloadSimple, LinkSimple, CloudCheck, UserPlus, X, Trash, WarningOctagon } from '@phosphor-icons/react'
 import { pushState, isSubscribed, enablePush, disablePush, type PushState } from '../lib/push'
 
@@ -515,6 +516,8 @@ export default function Settings() {
           añadir a un empleado) verás la misma información.
         </p>
       </Card>
+
+      <PrivacyCard />
 
       <DeleteBusinessCard id={current.id} name={current.name} />
     </div>

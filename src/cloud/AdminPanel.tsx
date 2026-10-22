@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { keysToCamel } from './api'
 import { useBusiness } from './business'
-import { money, formatDate, currentMonthKey, monthKey, todayISO } from '../lib/format'
+import { money, formatDate, currentMonthKey, monthLabel, todayISO } from '../lib/format'
 import { Card, StatCard, Input, Select, EmptyState } from '../components/ui'
+import { BUSINESS_TYPES } from '../modules'
+import { ShieldCheck, ChartBar } from '@phosphor-icons/react'
 
 interface BizRow {
   id: string
@@ -14,7 +16,11 @@ interface BizRow {
   currency: string
   createdAt: string
 }
-interface TxRow { businessId: string; kind: 'income' | 'expense'; amount: number; date: string; status: 'paid' | 'pending' }
+// Totales por negocio y mes que da la función admin_business_stats() de la base de
+// datos. El admin NO puede leer movimientos, clientes, facturas ni fichas.
+interface StatRow { businessId: string; month: string; income: number; expense: number; pendingIn: number; movements: number; invoices: number; lastActivity: string | null }
+// Medias anónimas por sector (solo grupos de 5 negocios o más)
+interface SectorRow { sector: string; month: string; businesses: number; avgIncome: number; avgExpense: number; avgNet: number; pctLosing: number; totalIncome: number }
 interface MemRow { businessId: string; role: 'owner' | 'employee' }
 
 interface Metrics {
@@ -59,7 +65,9 @@ function daysBetween(iso: string): number | null {
 export default function AdminPanel() {
   const { isAdmin } = useBusiness()
   const [biz, setBiz] = useState<BizRow[]>([])
-  const [txs, setTxs] = useState<TxRow[]>([])
+  const [stats, setStats] = useState<StatRow[]>([])
+  const [sectors, setSectors] = useState<SectorRow[]>([])
+  const [statsError, setStatsError] = useState('')
   const [mems, setMems] = useState<MemRow[]>([])
   const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
@@ -68,13 +76,23 @@ export default function AdminPanel() {
   useEffect(() => {
     if (!isAdmin) { setLoading(false); return }
     ;(async () => {
-      const [{ data: b }, { data: t }, { data: m }] = await Promise.all([
+      const [{ data: b }, st, sec, { data: m }] = await Promise.all([
         supabase.from('businesses').select('id,name,sector,business_type,owner_name,currency,created_at').order('created_at'),
-        supabase.from('transactions').select('business_id,kind,amount,date,status'),
+        supabase.rpc('admin_business_stats'),
+        supabase.rpc('admin_sector_stats', { p_min: 5 }),
         supabase.from('members').select('business_id,role'),
       ])
+      if (st.error) setStatsError('Falta ejecutar supabase/migracion_privacidad.sql en Supabase.')
       setBiz((b ?? []).map((r) => keysToCamel<BizRow>(r)))
-      setTxs((t ?? []).map((r) => keysToCamel<TxRow>(r)))
+      // Postgres devuelve numeric como texto: se convierte a número.
+      setStats(((st.data ?? []) as any[]).map((r) => ({
+        businessId: r.business_id, month: r.month, lastActivity: r.last_activity,
+        income: +r.income, expense: +r.expense, pendingIn: +r.pending_in, movements: +r.movements, invoices: +r.invoices,
+      })))
+      setSectors(((sec.data ?? []) as any[]).map((r) => ({
+        sector: r.sector, month: r.month, businesses: +r.businesses, avgIncome: +r.avg_income, avgExpense: +r.avg_expense,
+        avgNet: +r.avg_net, pctLosing: +r.pct_losing, totalIncome: +r.total_income,
+      })))
       setMems((m ?? []).map((r) => keysToCamel<MemRow>(r)))
       setLoading(false)
     })()
@@ -86,19 +104,15 @@ export default function AdminPanel() {
     for (const b of biz) {
       map.set(b.id, { income: 0, expense: 0, net: 0, txCount: 0, monthIncome: 0, monthExpense: 0, pendingIn: 0, lastActivity: '', members: 0, daysIdle: null })
     }
-    for (const t of txs) {
-      const mx = map.get(t.businessId)
+    for (const r of stats) {
+      const mx = map.get(r.businessId)
       if (!mx) continue
-      mx.txCount++
-      if (t.kind === 'income') {
-        mx.income += t.amount
-        if (monthKey(t.date) === cm) mx.monthIncome += t.amount
-        if (t.status === 'pending') mx.pendingIn += t.amount
-      } else {
-        mx.expense += t.amount
-        if (monthKey(t.date) === cm) mx.monthExpense += t.amount
-      }
-      if (t.date > mx.lastActivity) mx.lastActivity = t.date
+      mx.txCount += r.movements
+      mx.income += r.income
+      mx.expense += r.expense
+      mx.pendingIn += r.pendingIn
+      if (r.month === cm) { mx.monthIncome += r.income; mx.monthExpense += r.expense }
+      if (r.lastActivity && r.lastActivity > mx.lastActivity) mx.lastActivity = r.lastActivity
     }
     for (const mm of mems) {
       const mx = map.get(mm.businessId)
@@ -109,7 +123,7 @@ export default function AdminPanel() {
       mx.daysIdle = daysBetween(mx.lastActivity)
     }
     return map
-  }, [biz, txs, mems])
+  }, [biz, stats, mems])
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -131,15 +145,57 @@ export default function AdminPanel() {
   if (loading) return <div className="text-slate-400">Cargando panel…</div>
 
   const totalNegocios = biz.length
-  const totalMov = txs.length
+  const totalMov = stats.reduce((n, r) => n + r.movements, 0)
+  // Estadísticas del país: el último mes con algún sector publicable (≥ 5 negocios)
+  const sectorMonths = [...new Set(sectors.map((r) => r.month))].sort().reverse()
+  const secMonth = sectorMonths[0]
+  const secRows = sectors.filter((r) => r.month === secMonth).sort((a, b) => b.businesses - a.businesses)
+  const typeLabel = (t: string) => BUSINESS_TYPES.find((x) => x.id === t)?.label ?? 'Otros'
   const activos30 = rows.filter((r) => r.m.daysIdle !== null && r.m.daysIdle <= 30).length
 
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-2xl font-bold text-slate-800">🛡️ Panel de administración</h1>
-        <p className="text-sm text-slate-500">Actividad y salud de los negocios (sin ver el detalle de cada movimiento).</p>
+        <h1 className="text-[1.7rem] font-bold leading-tight text-slate-900">Panel de administración</h1>
+        <p className="text-sm text-slate-500">Cómo les va a los negocios, para poder ayudarles.</p>
       </div>
+
+      <div className="flex items-start gap-3 rounded-2xl bg-teal-50 p-4 text-sm text-teal-900 ring-1 ring-teal-100">
+        <ShieldCheck size={22} weight="duotone" className="mt-0.5 shrink-0 text-teal-700" />
+        <p>
+          <b>Privacidad:</b> aquí solo ves <b>totales por mes</b> (ventas, gastos, cobros pendientes y nº de movimientos).
+          No puedes ver clientes, descripciones, facturas ni fichas: la base de datos no lo permite.
+          Las estadísticas por sector son anónimas y solo aparecen con 5 negocios o más.
+        </p>
+      </div>
+      {statsError && <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">{statsError}</p>}
+
+      <Card>
+        <h2 className="mb-1 flex items-center gap-2 font-bold text-slate-900"><ChartBar size={20} weight="duotone" className="text-teal-700" /> Cómo les va a los emprendedores</h2>
+        <p className="mb-3 text-xs text-slate-500">Medias anónimas por tipo de negocio{secMonth ? ` · ${monthLabel(secMonth)}` : ''}. Solo sectores con 5 negocios o más.</p>
+        {secRows.length === 0 ? (
+          <p className="text-sm text-slate-400">Aún no hay ningún sector con 5 negocios activos en el mismo mes.</p>
+        ) : (
+          <div className="space-y-2.5">
+            {secRows.map((r) => (
+              <div key={r.sector} className="rounded-xl bg-slate-50 p-3">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="min-w-0 truncate font-semibold text-slate-800">{typeLabel(r.sector)}</span>
+                  <span className="shrink-0 text-xs text-slate-500">{r.businesses} negocios</span>
+                </div>
+                <div className="mt-2 grid grid-cols-3 gap-2 text-center">
+                  <div><div className="ge-nums text-sm font-bold text-slate-800">{money(r.avgIncome)}</div><div className="text-[11px] text-slate-500">ventas medias</div></div>
+                  <div><div className="ge-nums text-sm font-bold text-slate-800">{money(r.avgExpense)}</div><div className="text-[11px] text-slate-500">gastos medios</div></div>
+                  <div><div className={`ge-nums text-sm font-bold ${r.avgNet >= 0 ? 'text-teal-700' : 'text-red-600'}`}>{money(r.avgNet)}</div><div className="text-[11px] text-slate-500">ganancia media</div></div>
+                </div>
+                <div className={`mt-2 inline-block rounded-md px-2 py-0.5 text-xs font-semibold ${r.pctLosing >= 40 ? 'bg-red-50 text-red-700' : 'bg-white text-slate-600'}`}>
+                  {r.pctLosing.toLocaleString('es-ES')} % de estos negocios gastó más de lo que vendió
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <StatCard label="Negocios" value={String(totalNegocios)} />
@@ -171,7 +227,7 @@ export default function AdminPanel() {
                   <div className="truncate font-semibold text-slate-800">{b.name || 'Sin nombre'}</div>
                   <div className="text-xs text-slate-400">
                     {[b.sector || b.businessType, b.ownerName].filter(Boolean).join(' · ')}
-                    {m.members > 1 && ` · 👥 ${m.members}`}
+                    {m.members > 1 && ` · ${m.members} personas`}
                   </div>
                 </div>
                 <div className="text-right">

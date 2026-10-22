@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { signIn, signUp, storageAvailable } from './auth'
 import { Button, Field, Input } from '../components/ui'
+import { weakPasswordReason } from '../lib/password'
 import { Money, ChartLineUp, Receipt, WifiSlash, Users, DeviceMobile, EnvelopeSimple, WarningCircle, type Icon } from '@phosphor-icons/react'
 
 const BENEFITS: { icon: Icon; text: string }[] = [
@@ -30,6 +31,7 @@ export default function AuthScreen() {
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [accepted, setAccepted] = useState(false)
   const storageOk = storageAvailable()
 
   async function submit() {
@@ -47,6 +49,11 @@ export default function AuthScreen() {
     if (password.length < 6) {
       setError('La contraseña debe tener al menos 6 caracteres.')
       return
+    }
+    if (mode === 'register') {
+      const weak = weakPasswordReason(password, identifier)
+      if (weak) { setError(weak); return }
+      if (!accepted) { setError('Para crear la cuenta, acepta la política de privacidad.'); return }
     }
     setBusy(true)
     try {
@@ -186,14 +193,21 @@ export default function AuthScreen() {
                   autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                 />
               </Field>
+              {mode === 'register' && (
+                <label className="flex items-start gap-2.5 text-sm text-slate-600">
+                  <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-teal-700" />
+                  <span>He leído y acepto la <a href="#/privacidad" className="font-semibold text-teal-700 underline">política de privacidad</a>.</span>
+                </label>
+              )}
               {error && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{error}</p>}
               <Button className="w-full" onClick={submit} disabled={busy}>
                 {busy ? 'Un momento…' : mode === 'login' ? 'Entrar' : 'Crear cuenta gratis'}
               </Button>
             </div>
 
-            <p className="mt-4 text-center text-xs text-slate-400">
-              Gestiona tus negocios desde cualquier dispositivo. Gratis.
+            <p className="mt-4 text-center text-xs leading-relaxed text-slate-500">
+              <b className="text-slate-700">Tus datos son tuyos.</b> Solo tú y quien invites veis tu negocio; el equipo de
+              GEmprende solo ve totales del mes. <a href="#/privacidad" className="font-semibold text-teal-700 underline">Más información</a>
             </p>
           </div>
         </div>
