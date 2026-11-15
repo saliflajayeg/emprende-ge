@@ -474,6 +474,10 @@ export interface RentalsReport {
   expenses: { concept: string; date: string; amount: number }[]
   totalCollected: number
   totalExpense: number
+  // Informe personalizado: título propio, resumen de las unidades elegidas y nota
+  title?: string
+  units?: { unit: string; tenant: string; rent: number; collected: number }[]
+  note?: string
 }
 
 function buildRentalsReportDoc(r: RentalsReport, s: PdfBusiness): { doc: jsPDF; filename: string } {
@@ -484,7 +488,7 @@ function buildRentalsReportDoc(r: RentalsReport, s: PdfBusiness): { doc: jsPDF; 
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(10)
   doc.setTextColor(...GRAY)
-  doc.text('Informe mensual', 196, 28, { align: 'right' })
+  doc.text(r.title || 'Informe mensual', 196, 28, { align: 'right' })
   doc.text(r.periodLabel, 196, 33, { align: 'right' })
 
   const net = r.totalCollected - r.totalExpense
@@ -508,13 +512,27 @@ function buildRentalsReportDoc(r: RentalsReport, s: PdfBusiness): { doc: jsPDF; 
   // @ts-expect-error runtime
   let y = doc.lastAutoTable.finalY + 6
 
-  // Cobros del mes (inquilino + importe)
+  // Unidades incluidas (solo en el informe personalizado)
+  if (r.units?.length) {
+    autoTable(doc, {
+      startY: y,
+      head: [['Unidad', 'Inquilino', 'Renta', 'Cobrado en el periodo']],
+      body: r.units.map((u) => [u.unit, u.tenant || '—', u.rent ? `${moneyPlain(u.rent)} ${cur}` : '—', `${moneyPlain(u.collected)} ${cur}`]),
+      headStyles: { fillColor: DARK },
+      columnStyles: { 2: { halign: 'right' }, 3: { halign: 'right' } },
+      styles: { fontSize: 9 },
+    })
+    // @ts-expect-error runtime
+    y = doc.lastAutoTable.finalY + 6
+  }
+
+  // Cobros del periodo (inquilino + importe)
   autoTable(doc, {
     startY: y,
     head: [['Unidad', 'Inquilino', 'Fecha', 'Importe']],
     body: r.collected.length
       ? r.collected.map((c) => [c.unit, c.tenant || '—', formatDate(c.date), `${moneyPlain(c.amount)} ${cur}`])
-      : [['—', 'Sin cobros este mes', '', '']],
+      : [['—', 'Sin cobros en este periodo', '', '']],
     foot: r.collected.length ? [['', '', 'Total cobrado', `${moneyPlain(r.totalCollected)} ${cur}`]] : undefined,
     headStyles: { fillColor: TEAL },
     footStyles: { fillColor: [240, 253, 250], textColor: DARK, fontStyle: 'bold' },
@@ -531,7 +549,7 @@ function buildRentalsReportDoc(r: RentalsReport, s: PdfBusiness): { doc: jsPDF; 
     head: [['Concepto', 'Fecha', 'Importe']],
     body: r.expenses.length
       ? r.expenses.map((e) => [e.concept, formatDate(e.date), `${moneyPlain(e.amount)} ${cur}`])
-      : [['Sin gastos este mes', '', '']],
+      : [['Sin gastos en este informe', '', '']],
     foot: r.expenses.length ? [['', 'Total gastos', `${moneyPlain(r.totalExpense)} ${cur}`]] : undefined,
     headStyles: { fillColor: [239, 68, 68] },
     footStyles: { fillColor: [254, 242, 242], textColor: DARK, fontStyle: 'bold' },
@@ -551,6 +569,20 @@ function buildRentalsReportDoc(r: RentalsReport, s: PdfBusiness): { doc: jsPDF; 
   doc.text('DIFERENCIA', 120, y)
   doc.text(`${moneyPlain(net)} ${cur}`, 196, y, { align: 'right' })
 
+  if (r.note?.trim()) {
+    y += 12
+    const lines = doc.splitTextToSize(r.note.trim(), 182)
+    if (y + lines.length * 5 > 280) { doc.addPage(); y = 20 }
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(9)
+    doc.setTextColor(...GRAY)
+    doc.text('NOTAS', 14, y)
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(10)
+    doc.setTextColor(...DARK)
+    doc.text(lines, 14, y + 5)
+  }
+
   const pages = doc.getNumberOfPages()
   for (let p = 1; p <= pages; p++) {
     doc.setPage(p)
@@ -559,7 +591,8 @@ function buildRentalsReportDoc(r: RentalsReport, s: PdfBusiness): { doc: jsPDF; 
     doc.text(`Informe de alquileres · ${s.businessName} · GEmprende`, 105, 291, { align: 'center' })
   }
 
-  return { doc, filename: `Alquileres-${r.periodLabel.replace(/\s+/g, '-')}.pdf` }
+  const base = r.title ? r.title.trim() : 'Alquileres'
+  return { doc, filename: `${base}-${r.periodLabel}`.replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, '-') + '.pdf' }
 }
 
 export function rentalsReportPDF(r: RentalsReport, s: PdfBusiness) {

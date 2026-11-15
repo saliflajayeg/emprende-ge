@@ -5,12 +5,12 @@ import { useBusiness } from '../cloud/business'
 import { usePerms } from '../cloud/perms'
 import { money, formatDate, todayISO, currentMonthKey, monthLabel } from '../lib/format'
 import { Button, Card, Modal, Field, Input, Select, Textarea, EmptyState, IconButton } from '../components/ui'
-import { PencilSimple, Trash, ClockCounterClockwise } from '@phosphor-icons/react'
+import { PencilSimple, Trash, ClockCounterClockwise, FilePdf, WhatsappLogo, SlidersHorizontal } from '@phosphor-icons/react'
+import RentalReportBuilder from '../components/RentalReportBuilder'
 import { rentalsReportPDF, type PdfBusiness, type RentalsReport } from '../lib/pdf'
 import { shareRentalsReport } from '../lib/share'
 
 const TYPE_LABEL: Record<UnitType, string> = { apartment: 'Apartamento', room: 'Habitación', commercial: 'Local', other: 'Otro' }
-const TYPE_ICON: Record<UnitType, string> = { apartment: '🏢', room: '🛏️', commercial: '🏬', other: '🏠' }
 
 const FREQ_LABEL: Record<RentFreq, string> = { monthly: 'Mensual', bimonthly: 'Bimensual', quarterly: 'Trimestral', semiannual: 'Semestral', annual: 'Anual' }
 const FREQ_UNIT: Record<RentFreq, string> = { monthly: 'mes', bimonthly: 'bimestre', quarterly: 'trimestre', semiannual: 'semestre', annual: 'año' }
@@ -136,7 +136,7 @@ function History({ unit, onClose }: { unit: Unit; onClose: () => void }) {
   return (
     <div className="space-y-3">
       <div className="rounded-lg bg-slate-50 p-3 text-sm">
-        <div className="font-semibold text-slate-800">{TYPE_ICON[unit.type]} {unit.name}</div>
+        <div className="font-semibold text-slate-800">{unit.name}</div>
         <div className="text-slate-500">{unit.tenantName || 'Sin inquilino'} · Renta {money(unit.rent)}</div>
       </div>
       <div className="text-sm font-semibold text-slate-700">Historial de pagos</div>
@@ -175,6 +175,7 @@ export default function Rentals() {
   const [period, setPeriod] = useState(currentMonthKey())
   const [modal, setModal] = useState<null | { unit?: Unit }>(null)
   const [history, setHistory] = useState<Unit | null>(null)
+  const [custom, setCustom] = useState(false)
 
   if (!units || !txs) return <div className="text-slate-400">Cargando…</div>
 
@@ -337,10 +338,15 @@ export default function Rentals() {
       </Card>
       <p className="-mt-2 text-xs text-slate-400">Un pago cubre toda su frecuencia: un trimestral pagado una vez sale como «pagado» esos 3 meses y no se vuelve a cobrar hasta el siguiente periodo.</p>
 
-      <div className="flex flex-wrap gap-2">
-        <Button variant="outline" onClick={downloadReport} className="flex-1">📄 Informe del mes (PDF)</Button>
-        <Button onClick={sendReport} className="flex-1 !bg-[#25D366] hover:!bg-[#1ebe5b]">📲 Enviar por WhatsApp</Button>
+      <div className="grid grid-cols-2 gap-2">
+        <Button variant="outline" onClick={downloadReport}><FilePdf size={18} /> Informe del mes</Button>
+        <Button onClick={sendReport} className="!bg-[#1DA851] hover:!bg-[#178f45]"><WhatsappLogo size={18} weight="fill" /> Enviar</Button>
+        <Button variant="outline" onClick={() => setCustom(true)} className="col-span-2"><SlidersHorizontal size={18} /> Informe personalizado: elige alquileres y gastos</Button>
       </div>
+
+      <Modal open={custom} onClose={() => setCustom(false)} title="Informe personalizado">
+        {custom && <RentalReportBuilder units={units} txs={txs} categories={categories ?? []} business={current} initialMonth={period} />}
+      </Modal>
 
       {units.length === 0 ? (
         <EmptyState title="Sin unidades" hint="Añade tu primer apartamento, habitación o local." />
@@ -352,10 +358,11 @@ export default function Rentals() {
             const freq = u.frequency ?? 'monthly'
             const coverEndYm = pay ? ymFromIdx(mIdx(payStart(pay)) + SPAN[freq] - 1) : null
             return (
-              <Card key={u.id}>
-                <div className="flex items-start justify-between">
-                  <div className="min-w-0">
-                    <div className="truncate font-semibold text-slate-800">{TYPE_ICON[u.type]} {u.name}</div>
+              // min-w-0: sin esto un nombre largo ensancha la tarjeta más que la pantalla
+              <Card key={u.id} className="min-w-0">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-semibold text-slate-800">{u.name}</div>
                     <div className="text-xs text-slate-400">{TYPE_LABEL[u.type]}{vacant ? ' · Vacío' : u.tenantName ? ` · ${u.tenantName}` : ''}</div>
                   </div>
                   <div className="flex shrink-0 gap-1">
@@ -373,7 +380,7 @@ export default function Rentals() {
                 ) : pay ? (
                   <div className="mt-3 flex items-center justify-between rounded-lg bg-teal-50 px-3 py-2">
                     <span className="text-sm font-medium text-teal-700">
-                      ✓ Pagado{freq !== 'monthly' && coverEndYm ? ` · cubre hasta ${monthLabel(coverEndYm)}` : ` · ${formatDate(pay.date)}`}
+                      Pagado{freq !== 'monthly' && coverEndYm ? ` · cubre hasta ${monthLabel(coverEndYm)}` : ` · ${formatDate(pay.date)}`}
                     </span>
                     {canDelete && <button onClick={() => unmark(u)} className="text-xs text-teal-600 hover:underline">Anular</button>}
                   </div>
@@ -385,8 +392,9 @@ export default function Rentals() {
                         onClick={() => remind(u)}
                         className="grid w-11 shrink-0 place-items-center rounded-lg bg-[#25D366] text-white hover:bg-[#1ebe5b]"
                         title="Recordar el pago por WhatsApp"
+                        aria-label="Recordar el pago por WhatsApp"
                       >
-                        📲
+                        <WhatsappLogo size={20} weight="fill" />
                       </button>
                     )}
                   </div>

@@ -144,7 +144,9 @@ export function Modal({
 
   if (!open) return null
   return (
-    <div className="ge-scrim fixed inset-0 z-[60] flex items-end justify-center bg-slate-900/45 backdrop-blur-[2px] sm:items-center sm:p-4" onClick={onClose}>
+    // m-0: si la ventana está dentro de un "space-y-*", Tailwind le pondría margen
+    // inferior y la hoja no llegaría al borde (asomaba la barra de navegación).
+    <div className="ge-scrim fixed inset-0 z-[60] m-0 flex items-end justify-center bg-slate-900/45 backdrop-blur-[2px] sm:items-center sm:p-4" onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"

@@ -55,7 +55,7 @@ export async function shareRentalsReport(
 ): Promise<'shared' | 'downloaded' | 'cancelled'> {
   const net = r.totalCollected - r.totalExpense
   const text =
-    `Informe de alquileres — ${biz.businessName} · ${r.periodLabel}\n` +
+    `${r.title || 'Informe de alquileres'} — ${biz.businessName} · ${r.periodLabel}\n` +
     `Cobrado: ${money(r.totalCollected, biz.currency)}\n` +
     `Gastos: ${money(r.totalExpense, biz.currency)}\n` +
     `Diferencia: ${money(net, biz.currency)}`
@@ -64,7 +64,7 @@ export async function shareRentalsReport(
   const nav = navigator as any
   if (nav.canShare && nav.canShare({ files: [file] })) {
     try {
-      await nav.share({ files: [file], title: `Alquileres ${r.periodLabel}`, text })
+      await nav.share({ files: [file], title: `${r.title || 'Alquileres'} ${r.periodLabel}`, text })
       return 'shared'
     } catch (e) {
       if ((e as Error).name === 'AbortError') return 'cancelled'
