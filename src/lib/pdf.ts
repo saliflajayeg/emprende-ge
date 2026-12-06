@@ -468,15 +468,28 @@ export function creditReportPDF(r: CreditReport, s: PdfBusiness) {
 }
 
 // Informe mensual de alquileres: cobros por inquilino, gastos y la diferencia.
+// Una fila por unidad y mes: pagado, cubierto por un pago anterior o pendiente.
+export interface RentStatusLine {
+  unit: string
+  tenant: string
+  month: string
+  rent: number
+  state: 'paid' | 'covered' | 'pending'
+  paidDate?: string
+  paidAmount?: number
+  coveredFrom?: string
+}
+
 export interface RentalsReport {
   periodLabel: string
-  collected: { unit: string; tenant: string; date: string; amount: number }[]
+  // Todos los alquileres del periodo, también los que aún no se han pagado
+  rows: RentStatusLine[]
+  showMonth?: boolean // columna «Mes» en informes de varios meses
   expenses: { concept: string; date: string; amount: number }[]
   totalCollected: number
+  totalPending: number
   totalExpense: number
-  // Informe personalizado: título propio, resumen de las unidades elegidas y nota
   title?: string
-  units?: { unit: string; tenant: string; rent: number; collected: number }[]
   note?: string
 }
 
@@ -492,51 +505,64 @@ function buildRentalsReportDoc(r: RentalsReport, s: PdfBusiness): { doc: jsPDF; 
   doc.text(r.periodLabel, 196, 33, { align: 'right' })
 
   const net = r.totalCollected - r.totalExpense
+  const amount = (n: number, color: [number, number, number]) => ({ content: `${moneyPlain(n)} ${cur}`, styles: { textColor: color } })
 
   // Resumen
   autoTable(doc, {
     startY: 50,
     body: [
-      ['Cobrado', `${moneyPlain(r.totalCollected)} ${cur}`],
-      ['Gastos', `${moneyPlain(r.totalExpense)} ${cur}`],
-      ['Diferencia (ingresos menos gastos)', `${moneyPlain(net)} ${cur}`],
+      ['Cobrado', amount(r.totalCollected, TEAL)],
+      ['Pendiente de cobro', amount(r.totalPending, r.totalPending > 0 ? RED : TEAL)],
+      ['Gastos', amount(r.totalExpense, DARK)],
+      ['Diferencia (cobrado menos gastos)', amount(net, net >= 0 ? TEAL : RED)],
     ],
     theme: 'plain',
-    columnStyles: {
-      0: { fontStyle: 'bold', textColor: DARK },
-      1: { halign: 'right', textColor: net >= 0 ? TEAL : [220, 38, 38] },
-    },
+    columnStyles: { 0: { fontStyle: 'bold', textColor: DARK }, 1: { halign: 'right' } },
     styles: { fontSize: 12 },
   })
 
   // @ts-expect-error runtime
-  let y = doc.lastAutoTable.finalY + 6
+  let y = doc.lastAutoTable.finalY + 8
 
-  // Unidades incluidas (solo en el informe personalizado)
-  if (r.units?.length) {
-    autoTable(doc, {
-      startY: y,
-      head: [['Unidad', 'Inquilino', 'Renta', 'Cobrado en el periodo']],
-      body: r.units.map((u) => [u.unit, u.tenant || '—', u.rent ? `${moneyPlain(u.rent)} ${cur}` : '—', `${moneyPlain(u.collected)} ${cur}`]),
-      headStyles: { fillColor: DARK },
-      columnStyles: { 2: { halign: 'right' }, 3: { halign: 'right' } },
-      styles: { fontSize: 9 },
-    })
-    // @ts-expect-error runtime
-    y = doc.lastAutoTable.finalY + 6
+  // Estado de los alquileres: quién ha pagado y quién no
+  const paid = r.rows.filter((x) => x.state === 'paid').length
+  const pending = r.rows.filter((x) => x.state === 'pending').length
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(11)
+  doc.setTextColor(...DARK)
+  doc.text('Estado de los alquileres', 14, y)
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(9)
+  doc.setTextColor(...GRAY)
+  doc.text(`${paid} pagado${paid === 1 ? '' : 's'} · ${pending} pendiente${pending === 1 ? '' : 's'}`, 196, y, { align: 'right' })
+  y += 3
+
+  const stateCell = (x: RentStatusLine) => {
+    if (x.state === 'pending') return { content: 'PENDIENTE DE PAGO', styles: { textColor: RED, fontStyle: 'bold' as const, fillColor: [254, 242, 242] as [number, number, number] } }
+    if (x.state === 'covered') return { content: `Cubierto (pago de ${x.coveredFrom ?? 'un mes anterior'})`, styles: { textColor: GRAY } }
+    const amt = x.paidAmount !== undefined && x.paidAmount !== x.rent ? ` ${moneyPlain(x.paidAmount)} ${cur}` : ''
+    return { content: `Pagado${amt}${x.paidDate ? ` · ${formatDate(x.paidDate)}` : ''}`, styles: { textColor: TEAL, fontStyle: 'bold' as const } }
   }
-
-  // Cobros del periodo (inquilino + importe)
+  const head = r.showMonth ? ['Unidad', 'Inquilino', 'Mes', 'Renta', 'Estado'] : ['Unidad', 'Inquilino', 'Renta', 'Estado']
+  const rentCol = r.showMonth ? 3 : 2
   autoTable(doc, {
     startY: y,
-    head: [['Unidad', 'Inquilino', 'Fecha', 'Importe']],
-    body: r.collected.length
-      ? r.collected.map((c) => [c.unit, c.tenant || '—', formatDate(c.date), `${moneyPlain(c.amount)} ${cur}`])
-      : [['—', 'Sin cobros en este periodo', '', '']],
-    foot: r.collected.length ? [['', '', 'Total cobrado', `${moneyPlain(r.totalCollected)} ${cur}`]] : undefined,
+    head: [head],
+    body: r.rows.length
+      ? r.rows.map((x) => [
+          x.unit,
+          x.tenant || '—',
+          ...(r.showMonth ? [x.month] : []),
+          x.rent ? `${moneyPlain(x.rent)} ${cur}` : '—',
+          stateCell(x),
+        ])
+      : [[{ content: 'No hay alquileres en este informe', colSpan: head.length, styles: { textColor: GRAY } }]],
+    foot: r.rows.length
+      ? [[{ content: `Cobrado: ${moneyPlain(r.totalCollected)} ${cur}     Pendiente: ${moneyPlain(r.totalPending)} ${cur}`, colSpan: head.length, styles: { halign: 'right' } }]]
+      : undefined,
     headStyles: { fillColor: TEAL },
     footStyles: { fillColor: [240, 253, 250], textColor: DARK, fontStyle: 'bold' },
-    columnStyles: { 2: { halign: 'right' }, 3: { halign: 'right' } },
+    columnStyles: { [rentCol]: { halign: 'right' } },
     styles: { fontSize: 9 },
   })
 

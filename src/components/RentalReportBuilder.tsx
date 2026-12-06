@@ -5,6 +5,7 @@ import type { Business } from '../cloud/business'
 import { money, formatDate, monthLabel, currentMonthKey, todayISO } from '../lib/format'
 import { rentalsReportPDF, type PdfBusiness, type RentalsReport } from '../lib/pdf'
 import { shareRentalsReport } from '../lib/share'
+import { rentStatuses, statusRowsForReport, type RentStatus } from '../lib/rentStatus'
 import { Button, Input, Textarea } from './ui'
 
 // Informe de alquileres A MEDIDA: el usuario elige el periodo, qué unidades
@@ -85,16 +86,19 @@ export default function RentalReportBuilder({ units, txs, categories, business, 
   const inRange = (d: string) => d >= from && d <= to
   const catName = (id?: string) => categories.find((c) => c.id === id)?.name
 
-  // Cobros de alquiler del periodo, por unidad
-  const rentByUnit = useMemo(() => {
-    const m = new Map<string, Transaction[]>()
-    for (const t of txs) {
-      if (t.kind !== 'income' || !t.unitId || !inRange(t.date)) continue
-      m.set(t.unitId, [...(m.get(t.unitId) ?? []), t])
-    }
+  // Estado de cada alquiler en cada mes del periodo en que le toca pagar: pagado o
+  // pendiente. Los meses futuros no cuentan (no se puede deber lo que aún no ha
+  // llegado), salvo que se elija a propósito un periodo que empiece en el futuro.
+  const fromYm = ymOf(from)
+  const toYm = [ymOf(to), currentMonthKey() < fromYm ? fromYm : currentMonthKey()].sort()[0]
+  const statuses = useMemo(() => rentStatuses(units, txs, fromYm, toYm), [units, txs, fromYm, toYm])
+  const byUnit = useMemo(() => {
+    const m = new Map<string, RentStatus[]>()
+    for (const st of statuses) m.set(st.unit.id, [...(m.get(st.unit.id) ?? []), st])
     return m
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [txs, from, to])
+  }, [statuses])
+  const paidOf = (u: Unit) => (byUnit.get(u.id) ?? []).filter((x) => x.state === 'paid').reduce((s, x) => s + (x.payment?.amount ?? 0), 0)
+  const pendingOf = (u: Unit) => (byUnit.get(u.id) ?? []).filter((x) => x.state === 'pending').reduce((s) => s + (u.rent || 0), 0)
 
   const sortedUnits = useMemo(() => [...units].sort((a, b) => a.name.localeCompare(b.name)), [units])
   const expenses = useMemo(
@@ -109,8 +113,8 @@ export default function RentalReportBuilder({ units, txs, categories, business, 
   // Al cambiar el periodo, los gastos marcados que ya no caen dentro se ignoran
   const chosenExpenses = expenses.filter((t) => expenseIds.has(t.id))
   const chosenUnits = sortedUnits.filter((u) => unitIds.has(u.id))
-  const unitCollected = (u: Unit) => (rentByUnit.get(u.id) ?? []).reduce((s, t) => s + t.amount, 0)
-  const totalCollected = chosenUnits.reduce((s, u) => s + unitCollected(u), 0)
+  const totalCollected = chosenUnits.reduce((s, u) => s + paidOf(u), 0)
+  const totalPending = chosenUnits.reduce((s, u) => s + pendingOf(u), 0)
   const totalExpense = chosenExpenses.reduce((s, t) => s + t.amount, 0)
   const net = totalCollected - totalExpense
   const empty = chosenUnits.length === 0 && chosenExpenses.length === 0
@@ -130,16 +134,15 @@ export default function RentalReportBuilder({ units, txs, categories, business, 
   ]
 
   function build(): { report: RentalsReport; biz: PdfBusiness } {
-    const collected = chosenUnits
-      .flatMap((u) => (rentByUnit.get(u.id) ?? []).map((t) => ({ unit: u.name, tenant: u.tenantName ?? '', date: t.date, amount: t.amount })))
-      .sort((a, b) => a.date.localeCompare(b.date))
+    const chosen = new Set(chosenUnits.map((u) => u.id))
     const report: RentalsReport = {
       title: title.trim() || 'Informe de alquileres',
       periodLabel: periodText(from, to),
-      units: chosenUnits.map((u) => ({ unit: u.name, tenant: u.tenantName ?? '', rent: u.rent || 0, collected: unitCollected(u) })),
-      collected,
+      rows: statusRowsForReport(statuses.filter((x) => chosen.has(x.unit.id))),
+      showMonth: fromYm !== toYm,
       expenses: [...chosenExpenses].sort((a, b) => a.date.localeCompare(b.date)).map((t) => ({ concept: expLabel(t), date: t.date, amount: t.amount })),
       totalCollected,
+      totalPending,
       totalExpense,
       note,
     }
@@ -184,11 +187,13 @@ export default function RentalReportBuilder({ units, txs, categories, business, 
         ) : (
           <div className="space-y-2">
             {sortedUnits.map((u) => {
-              const got = unitCollected(u)
+              const got = paidOf(u)
+              const owes = pendingOf(u)
               return (
                 <Row key={u.id} on={unitIds.has(u.id)} onClick={() => toggle(unitIds, u.id, setUnitIds)}
-                  title={u.name} sub={u.tenantName ? `Inquilino: ${u.tenantName}` : 'Sin inquilino'}
-                  amount={got ? `+${money(got)}` : 'Sin cobros'} amountCls={got ? 'text-teal-700' : 'text-xs font-semibold text-slate-400'} />
+                  title={u.name} sub={`${u.tenantName ? u.tenantName : 'Sin inquilino'}${owes ? ` · debe ${money(owes)}` : ''}`}
+                  amount={owes && !got ? 'Pendiente' : got ? `+${money(got)}` : 'Nada que cobrar'}
+                  amountCls={owes && !got ? 'text-xs font-bold text-red-600' : got ? 'text-teal-700' : 'text-xs font-semibold text-slate-400'} />
               )
             })}
           </div>
@@ -229,7 +234,10 @@ export default function RentalReportBuilder({ units, txs, categories, business, 
       {/* Resumen y acciones, siempre a mano */}
       <div className="sticky bottom-0 -mx-5 -mb-[calc(1.25rem+env(safe-area-inset-bottom))] border-t border-slate-100 bg-white/95 px-5 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3 backdrop-blur">
         <div className="mb-2 flex items-baseline justify-between gap-3 text-sm">
-          <span className="text-slate-500">{chosenUnits.length} alquiler{chosenUnits.length === 1 ? '' : 'es'} · {chosenExpenses.length} gasto{chosenExpenses.length === 1 ? '' : 's'}</span>
+          <span className="text-slate-500">
+            {chosenUnits.length} alquiler{chosenUnits.length === 1 ? '' : 'es'} · {chosenExpenses.length} gasto{chosenExpenses.length === 1 ? '' : 's'}
+            {totalPending > 0 && <span className="block text-xs font-semibold text-red-600">Pendiente de cobro: {money(totalPending)}</span>}
+          </span>
           <span className={`ge-nums font-display text-xl font-extrabold ${net >= 0 ? 'text-teal-700' : 'text-red-600'}`}>{money(net)}</span>
         </div>
         <div className="grid grid-cols-2 gap-2">

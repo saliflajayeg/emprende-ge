@@ -57,6 +57,7 @@ export async function shareRentalsReport(
   const text =
     `${r.title || 'Informe de alquileres'} — ${biz.businessName} · ${r.periodLabel}\n` +
     `Cobrado: ${money(r.totalCollected, biz.currency)}\n` +
+    (r.totalPending > 0 ? `Pendiente de cobro: ${money(r.totalPending, biz.currency)}\n` : '') +
     `Gastos: ${money(r.totalExpense, biz.currency)}\n` +
     `Diferencia: ${money(net, biz.currency)}`
   const file = rentalsReportPDFFile(r, biz)

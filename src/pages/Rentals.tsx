@@ -9,6 +9,7 @@ import { PencilSimple, Trash, ClockCounterClockwise, FilePdf, WhatsappLogo, Slid
 import RentalReportBuilder from '../components/RentalReportBuilder'
 import { rentalsReportPDF, type PdfBusiness, type RentalsReport } from '../lib/pdf'
 import { shareRentalsReport } from '../lib/share'
+import { SPAN, mIdx, ymFromIdx, payStart, paymentFor as paymentForMonth, isDueMonth, rentStatuses, statusRowsForReport } from '../lib/rentStatus'
 
 const TYPE_LABEL: Record<UnitType, string> = { apartment: 'Apartamento', room: 'Habitación', commercial: 'Local', other: 'Otro' }
 
@@ -22,10 +23,6 @@ function shiftMonth(period: string, n: number): string {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`
 }
 
-// Meses que cubre cada frecuencia de pago (trimestral = 3 meses seguidos).
-const SPAN: Record<RentFreq, number> = { monthly: 1, bimonthly: 2, quarterly: 3, semiannual: 6, annual: 12 }
-const mIdx = (ym: string) => { const [y, m] = ym.split('-').map(Number); return y * 12 + (m - 1) }
-const ymFromIdx = (i: number) => `${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}`
 
 const ORD = ['', '1.º', '2.º', '3.er', '4.º', '5.º', '6.º']
 
@@ -181,26 +178,16 @@ export default function Rentals() {
 
   const sorted = [...units].sort((a, b) => (a.status === b.status ? a.name.localeCompare(b.name) : a.status === 'occupied' ? -1 : 1))
 
-  // --- Cobertura por fecha ---
+  // --- Cobertura por fecha (lógica común en lib/rentStatus) ---
   // Un pago cubre SPAN meses seguidos a partir del mes en que se pagó. Si un
   // trimestral paga en octubre, oct/nov/dic salen "pagado" automáticamente y no
-  // se vuelve a cobrar hasta enero. El mes de inicio es el guardado en `period`
-  // (YYYY-MM); para pagos antiguos se usa la fecha del pago.
-  const payStart = (t: Transaction) => (t.period && /^\d{4}-\d{2}$/.test(t.period) ? t.period : t.date.slice(0, 7))
-  const covers = (u: Unit, t: Transaction, ym: string) => {
-    const start = mIdx(payStart(t))
-    const i = mIdx(ym)
-    return i >= start && i < start + SPAN[u.frequency ?? 'monthly']
-  }
-  // Pago que cubre el mes mostrado (estado "pagado" de la tarjeta).
-  const paymentFor = (u: Unit) => txs.find((t) => t.unitId === u.id && t.kind === 'income' && covers(u, t, period))
-  // ¿Ya lo cubre un pago de un mes ANTERIOR? Entonces no se debe nada este mes.
-  const coveredByPrior = (u: Unit) =>
-    txs.some((t) => t.unitId === u.id && t.kind === 'income' && mIdx(payStart(t)) < mIdx(period) && covers(u, t, period))
+  // se vuelve a cobrar hasta enero.
+  const paymentFor = (u: Unit) => paymentForMonth(u, txs, period)
 
   const occupied = units.filter((u) => u.status === 'occupied')
-  // Se "debe" este mes solo si NO lo cubre ya un pago anterior.
-  const expected = occupied.filter((u) => !coveredByPrior(u)).reduce((s, u) => s + (u.rent || 0), 0)
+  // Se "espera" cobrar este mes solo a quien le toca pagar este mes (un trimestral
+  // pagado en octubre no cuenta en noviembre ni en diciembre).
+  const expected = occupied.filter((u) => isDueMonth(u, txs, period)).reduce((s, u) => s + (u.rent || 0), 0)
   // Cobrado = pagos de alquiler recibidos este mes.
   const collected = txs
     .filter((t) => t.kind === 'income' && !!t.unitId && t.date.slice(0, 7) === period && occupied.some((u) => u.id === t.unitId))
@@ -260,27 +247,21 @@ export default function Rentals() {
     if (confirm(`¿Eliminar "${u.name}"? Su historial de pagos quedará sin unidad asignada.`)) await removeRow('units', u.id)
   }
 
-  // Informe mensual: cobros REALES del mes (los pagos trimestrales solo cuentan
-  // en el mes en que se cobraron), gastos del mes y la diferencia.
+  // Informe mensual: TODOS los alquileres que tocan este mes (pagados y pendientes;
+  // un trimestral ya cubierto por un pago anterior no aparece), gastos y diferencia.
   function buildReport(): { report: RentalsReport; biz: PdfBusiness } {
     const catName = (id?: string) => (categories ?? []).find((c) => c.id === id)?.name
-    const unitById = new Map((units ?? []).map((u) => [u.id, u]))
-    const collectedRows = (txs ?? [])
-      .filter((t) => !!t.unitId && t.kind === 'income' && t.date.slice(0, 7) === period)
-      .sort((a, b) => a.date.localeCompare(b.date))
-      .map((t) => {
-        const u = t.unitId ? unitById.get(t.unitId) : undefined
-        return { unit: u?.name ?? 'Unidad', tenant: u?.tenantName ?? '', date: t.date, amount: t.amount }
-      })
+    const rows = statusRowsForReport(rentStatuses(units ?? [], txs ?? [], period, period))
     const expenseRows = (txs ?? [])
       .filter((t) => t.kind === 'expense' && t.date.slice(0, 7) === period)
       .sort((a, b) => a.date.localeCompare(b.date))
       .map((t) => ({ concept: t.description || catName(t.categoryId) || 'Gasto', date: t.date, amount: t.amount }))
     const report: RentalsReport = {
-      periodLabel: monthLabel(period),
-      collected: collectedRows,
+      periodLabel: monthLabel(period).replace(/^./, (c) => c.toUpperCase()),
+      rows,
       expenses: expenseRows,
-      totalCollected: collectedRows.reduce((s, x) => s + x.amount, 0),
+      totalCollected: rows.reduce((s, x) => s + (x.paidAmount ?? 0), 0),
+      totalPending: rows.filter((x) => x.state === 'pending').reduce((s, x) => s + x.rent, 0),
       totalExpense: expenseRows.reduce((s, x) => s + x.amount, 0),
     }
     const biz: PdfBusiness = {
