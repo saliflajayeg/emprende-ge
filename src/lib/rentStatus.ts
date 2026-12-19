@@ -35,18 +35,28 @@ export interface RentStatus {
 /**
  * ¿Le toca pagar a esta unidad en el mes `ym`? Mensual: todos los meses. Trimestral,
  * anual…: cada SPAN meses contando desde su último pago (si nunca ha pagado, desde
- * el mes en que se dio de alta). Así un trimestral pagado en octubre vuelve a deber
- * en enero, no en noviembre ni en diciembre.
+ * su fecha de pago o, si no la tiene, desde el mes en que se dio de alta). Así un
+ * trimestral pagado en octubre vuelve a deber en enero, no en noviembre ni diciembre.
+ * Si la fecha de pago es posterior al último pago, el calendario sigue esa fecha
+ * (salvo que caiga dentro de lo ya pagado). Un mensual con pagos nunca se salta un
+ * mes por cambiar la fecha: así no se esconde una deuda.
  */
 export function isDueMonth(u: Unit, txs: Transaction[], ym: string): boolean {
   const span = SPAN[u.frequency ?? 'monthly']
   const i = mIdx(ym)
-  // Antes del mes en que se dio de alta (y sin pagos) no se debe nada.
   const starts = txs
     .filter((t) => t.unitId === u.id && t.kind === 'income')
     .map((t) => mIdx(payStart(t)))
     .filter((s) => s <= i)
-  const anchor = starts.length ? Math.max(...starts) : mIdx((u.createdAt || ym).slice(0, 7))
+  const first = u.dueDate ? mIdx(u.dueDate.slice(0, 7)) : null
+  let anchor: number
+  if (!starts.length) {
+    // Sin pagos: no se debe nada antes de la fecha de pago o del alta.
+    anchor = first ?? mIdx((u.createdAt || ym).slice(0, 7))
+  } else {
+    const last = Math.max(...starts)
+    anchor = first === null || span === 1 || last >= first ? last : Math.max(first, last + span)
+  }
   return i >= anchor && (i - anchor) % span === 0
 }
 
@@ -73,6 +83,53 @@ export function rentStatuses(units: Unit[], txs: Transaction[], fromYm: string, 
     }
   }
   return out
+}
+
+/** Día exacto en que vence el pago del mes `ym` (el 31 pasa a 30 o 28 si hace falta). */
+export function dueDateIn(u: Unit, ym: string): string | null {
+  if (!u.dueDate) return null
+  const [y, m] = ym.split('-').map(Number)
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate()
+  return `${ym}-${String(Math.min(Number(u.dueDate.slice(8, 10)), lastDay)).padStart(2, '0')}`
+}
+
+export interface RentDue {
+  unit: Unit
+  ym: string // mes que hay que cobrar
+  date: string // día en que vence (YYYY-MM-DD)
+  days: number // días que faltan (negativo = vencido)
+}
+
+const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000)
+
+/** Cobros sin recibir de una unidad desde su fecha de pago hasta el mes `toYm`. */
+function unpaidDues(u: Unit, txs: Transaction[], today: string, toYm: string): RentDue[] {
+  if (u.status !== 'occupied' || !u.dueDate) return []
+  const out: RentDue[] = []
+  for (let i = mIdx(u.dueDate.slice(0, 7)); i <= mIdx(toYm); i++) {
+    const ym = ymFromIdx(i)
+    if (paymentFor(u, txs, ym) || !isDueMonth(u, txs, ym)) continue
+    const date = dueDateIn(u, ym)!
+    out.push({ unit: u, ym, date, days: daysBetween(today, date) })
+  }
+  return out
+}
+
+/** Próximo cobro de la unidad: el más antiguo sin pagar o, si está al día, el siguiente. */
+export function nextDue(u: Unit, txs: Transaction[], today: string): RentDue | null {
+  if (!u.dueDate) return null
+  // 24 meses por delante bastan aunque haya pagado un año o más por adelantado.
+  const from = Math.max(mIdx(u.dueDate.slice(0, 7)), mIdx(today.slice(0, 7)))
+  return unpaidDues(u, txs, today, ymFromIdx(from + 24))[0] ?? null
+}
+
+/** A quién hay que cobrar: pagos vencidos y los que vencen en los próximos `ahead` días. */
+export function rentReminders(units: Unit[], txs: Transaction[], today: string, ahead: number): RentDue[] {
+  const limit = new Date(Date.parse(today) + ahead * 86_400_000).toISOString().slice(0, 7)
+  return units
+    .flatMap((u) => unpaidDues(u, txs, today, limit))
+    .filter((d) => d.days <= ahead)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.unit.name.localeCompare(b.unit.name))
 }
 
 /** Filas listas para el PDF: primero lo pendiente, luego lo pagado y lo cubierto. */

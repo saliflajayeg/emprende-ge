@@ -23,6 +23,13 @@ function cleanPhone(raw: string): string {
   return ge ? `+240 ${ge[1]} ${ge[2]} ${ge[3]}` : n
 }
 
+/** Número con prefijo de país para llamar o abrir WhatsApp ('' si no es válido). */
+export function intlDigits(raw: string): string {
+  const d = (raw || '').replace(/\D/g, '').replace(/^00/, '')
+  if (d.length === 9) return `240${d}` // número de GE escrito sin prefijo
+  return d.length > 9 ? d : ''
+}
+
 // Clave para detectar duplicados: solo dígitos, sin prefijo de GE (+240).
 export function phoneKey(raw: string): string {
   let d = (raw || '').replace(/\D/g, '')

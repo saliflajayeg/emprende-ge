@@ -37,6 +37,7 @@ export interface Transaction extends Base {
 export interface Unit extends Base {
   name: string; type: UnitType; rent: number; tenantName: string; tenantPhone: string
   deposit?: number; status: UnitStatus; frequency: RentFreq; notes: string; createdAt: string
+  dueDate?: string | null // próxima fecha de pago (YYYY-MM-DD); se repite según la frecuencia
 }
 export interface InvoiceItem { description: string; qty: number; price: number }
 export interface Invoice extends Base {

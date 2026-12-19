@@ -7,9 +7,11 @@ import { money, formatDate, todayISO, currentMonthKey, monthLabel } from '../lib
 import { Button, Card, Modal, Field, Input, Select, Textarea, EmptyState, IconButton } from '../components/ui'
 import { PencilSimple, Trash, ClockCounterClockwise, FilePdf, WhatsappLogo, SlidersHorizontal } from '@phosphor-icons/react'
 import RentalReportBuilder from '../components/RentalReportBuilder'
+import RentReminders, { dueText } from '../components/RentReminders'
+import { intlDigits } from '../lib/phoneContacts'
 import { rentalsReportPDF, type PdfBusiness, type RentalsReport } from '../lib/pdf'
 import { shareRentalsReport } from '../lib/share'
-import { SPAN, mIdx, ymFromIdx, payStart, paymentFor as paymentForMonth, isDueMonth, rentStatuses, statusRowsForReport } from '../lib/rentStatus'
+import { SPAN, mIdx, ymFromIdx, payStart, paymentFor as paymentForMonth, isDueMonth, nextDue, dueDateIn, rentStatuses, statusRowsForReport } from '../lib/rentStatus'
 
 const TYPE_LABEL: Record<UnitType, string> = { apartment: 'Apartamento', room: 'Habitación', commercial: 'Local', other: 'Otro' }
 
@@ -53,6 +55,7 @@ function UnitForm({ existing, onDone }: { existing?: Unit; onDone: () => void })
     deposit: existing?.deposit ? String(existing.deposit) : '',
     status: (existing?.status ?? 'occupied') as UnitStatus,
     frequency: (existing?.frequency ?? 'monthly') as RentFreq,
+    dueDate: existing?.dueDate ?? '',
     notes: existing?.notes ?? '',
   })
   const set = (k: string, v: string) => setForm((f) => ({ ...f, [k]: v }))
@@ -68,6 +71,7 @@ function UnitForm({ existing, onDone }: { existing?: Unit; onDone: () => void })
       deposit: form.deposit ? Number(form.deposit) : undefined,
       status: form.status,
       frequency: form.frequency,
+      dueDate: form.dueDate || null,
       notes: form.notes.trim(),
       createdAt: existing?.createdAt ?? new Date().toISOString(),
     }
@@ -75,6 +79,11 @@ function UnitForm({ existing, onDone }: { existing?: Unit; onDone: () => void })
     else await ldb.units.add(rec as Unit)
     onDone()
   }
+
+  // Vista previa de las tres próximas fechas, según la frecuencia elegida
+  const nextDates = form.dueDate
+    ? [0, 1, 2].map((k) => dueDateIn(form as unknown as Unit, shiftMonth(form.dueDate.slice(0, 7), k * SPAN[form.frequency]))!)
+    : []
 
   return (
     <div className="space-y-4">
@@ -101,6 +110,14 @@ function UnitForm({ existing, onDone }: { existing?: Unit; onDone: () => void })
             <option value="annual">Anual</option>
           </Select>
         </Field>
+      </div>
+      <div>
+        <Field label="Próxima fecha de pago"><Input type="date" value={form.dueDate} onChange={(e) => set('dueDate', e.target.value)} /></Field>
+        <p className="mt-1.5 text-xs text-slate-500">
+          {form.dueDate
+            ? <>Te avisaremos antes de cada pago: <b className="text-slate-700">{nextDates.map(formatDate).join(', ')}…</b></>
+            : 'Ponla una vez y se repite sola. Si debe un pago anterior, pon la fecha de ese pago.'}
+        </p>
       </div>
       <Field label="Estado">
         <Select value={form.status} onChange={(e) => set('status', e.target.value)}>
@@ -185,15 +202,12 @@ export default function Rentals() {
   // se vuelve a cobrar hasta enero.
   const paymentFor = (u: Unit) => paymentForMonth(u, txs, period)
 
-  const occupied = units.filter((u) => u.status === 'occupied')
-  // Se "espera" cobrar este mes solo a quien le toca pagar este mes (un trimestral
-  // pagado en octubre no cuenta en noviembre ni en diciembre).
-  const expected = occupied.filter((u) => isDueMonth(u, txs, period)).reduce((s, u) => s + (u.rent || 0), 0)
-  // Cobrado = pagos de alquiler recibidos este mes.
-  const collected = txs
-    .filter((t) => t.kind === 'income' && !!t.unitId && t.date.slice(0, 7) === period && occupied.some((u) => u.id === t.unitId))
-    .reduce((s, t) => s + t.amount, 0)
-  const pending = Math.max(0, expected - collected)
+  // Totales del mes con las mismas filas que el informe: solo cuenta a quien le toca
+  // pagar este mes, y un pago adelantado cuenta en el mes que paga.
+  const monthRows = rentStatuses(units, txs, period, period)
+  const collected = monthRows.reduce((s, x) => s + (x.payment?.amount ?? 0), 0)
+  const pending = monthRows.filter((x) => x.state === 'pending').reduce((s, x) => s + (x.unit.rent || 0), 0)
+  const expected = collected + pending
 
   async function ensureRentCategory(): Promise<string | undefined> {
     const found = (categories ?? []).find((c) => c.kind === 'income' && /alquiler/i.test(c.name))
@@ -201,11 +215,18 @@ export default function Rentals() {
     return (await ldb.categories.add({ kind: 'income', name: 'Alquileres', color: '#0ea5e9' } as Category)) as string
   }
 
-  async function markPaid(unit: Unit) {
+  // Mes que se cobra al pulsar «Marcar pagado» en la tarjeta: el que se está viendo.
+  // Si es el mes actual y a la unidad no le toca pagar ahora, se apunta a su cobro
+  // atrasado o, si no debe nada, al siguiente (pago adelantado).
+  function monthToPay(u: Unit): string {
+    if (period !== currentMonthKey() || isDueMonth(u, txs ?? [], period)) return period
+    return nextDue(u, txs ?? [], todayISO())?.ym ?? period
+  }
+
+  // `ym` = mes que se paga; cubre desde ahí los SPAN meses de su frecuencia.
+  // `payDate` = día en que se recibió el dinero.
+  async function markPaid(unit: Unit, ym: string, payDate: string) {
     const catId = await ensureRentCategory()
-    // Fecha real del pago: hoy si estamos en el mes actual; si no, el mes que se ve.
-    // El pago cubre desde este mes los SPAN meses de su frecuencia.
-    const payDate = period === currentMonthKey() ? todayISO() : `${period}-01`
     await ldb.transactions.add({
       kind: 'income',
       date: payDate,
@@ -213,7 +234,7 @@ export default function Rentals() {
       description: `Renta · ${unit.name}${unit.tenantName ? ` (${unit.tenantName})` : ''}`,
       categoryId: catId,
       unitId: unit.id,
-      period, // mes de inicio de cobertura (YYYY-MM)
+      period: ym, // mes de inicio de cobertura (YYYY-MM)
       status: 'paid',
       paymentMethod: 'Efectivo',
       createdAt: new Date().toISOString(),
@@ -226,22 +247,21 @@ export default function Rentals() {
   }
 
   // Recordatorio de pago por WhatsApp, con el mensaje escrito en ES / FR / EN
-  function remind(unit: Unit) {
+  function remind(unit: Unit, ym: string, date?: string | null) {
     const rent = money(unit.rent)
     const name = unit.tenantName || ''
     const biz = current?.name || ''
     const span = SPAN[unit.frequency ?? 'monthly']
     const perLabel = (locale: string) =>
-      span > 1 ? `${monthIn(period, locale)} – ${monthIn(ymFromIdx(mIdx(period) + span - 1), locale)}` : monthIn(period, locale)
+      (span > 1 ? `${monthIn(ym, locale)} – ${monthIn(ymFromIdx(mIdx(ym) + span - 1), locale)}` : monthIn(ym, locale)) +
+      (date ? ` (${formatDate(date)})` : '')
     const es = perLabel('es-ES'), fr = perLabel('fr-FR'), en = perLabel('en-US')
     const msg =
       `Hola ${name}, le recordamos amablemente el pago del alquiler de "${unit.name}" correspondiente a ${es}: ${rent}. Gracias.\n\n` +
       `Bonjour ${name}, nous vous rappelons aimablement le paiement du loyer de « ${unit.name} » pour ${fr} : ${rent}. Merci.\n\n` +
       `Hello ${name}, this is a friendly reminder for the rent payment of "${unit.name}" for ${en}: ${rent}. Thank you.` +
       (biz ? `\n\n— ${biz}` : '')
-    const digits = (unit.tenantPhone || '').replace(/[^0-9]/g, '')
-    const base = digits.length >= 8 ? `https://wa.me/${digits}` : 'https://wa.me/'
-    window.open(`${base}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener')
+    window.open(`https://wa.me/${intlDigits(unit.tenantPhone)}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener')
   }
 
   async function removeUnit(u: Unit) {
@@ -292,6 +312,14 @@ export default function Rentals() {
         <Button onClick={() => setModal({})}>+ Nueva unidad</Button>
       </div>
 
+      <RentReminders
+        units={units}
+        txs={txs}
+        onPay={(u, ym) => markPaid(u, ym, todayISO())}
+        onRemind={remind}
+        onSetDate={(u) => setModal({ unit: u })}
+      />
+
       {/* Selector de mes */}
       <Card className="flex items-center justify-between">
         <button onClick={() => setPeriod(shiftMonth(period, -1))} className="grid h-8 w-8 place-items-center rounded-lg text-slate-500 hover:bg-slate-100">‹</button>
@@ -338,6 +366,8 @@ export default function Rentals() {
             const pay = paymentFor(u)
             const vacant = u.status === 'vacant'
             const freq = u.frequency ?? 'monthly'
+            const due = vacant ? null : nextDue(u, txs, todayISO())
+            const payYm = monthToPay(u)
             const coverEndYm = pay ? ymFromIdx(mIdx(payStart(pay)) + SPAN[freq] - 1) : null
             return (
               // min-w-0: sin esto un nombre largo ensancha la tarjeta más que la pantalla
@@ -355,7 +385,12 @@ export default function Rentals() {
                 </div>
 
                 <div className="mt-2 text-lg font-bold text-slate-700">{money(u.rent)}<span className="text-xs font-normal text-slate-400"> / {FREQ_UNIT[freq]}</span></div>
-                {!vacant && <div className="text-xs text-slate-400">{FREQ_LABEL[freq]}</div>}
+                {!vacant && (
+                  <div className="text-xs text-slate-500">
+                    {FREQ_LABEL[freq]}
+                    {due && <> · <span className={due.days < 0 ? 'font-semibold text-red-600' : ''}>{due.days < 0 ? dueText(due.days) : `próximo pago ${formatDate(due.date)}`}</span></>}
+                  </div>
+                )}
 
                 {vacant ? (
                   <div className="mt-3 rounded-lg bg-slate-50 py-2 text-center text-sm text-slate-400">Sin inquilino</div>
@@ -368,10 +403,10 @@ export default function Rentals() {
                   </div>
                 ) : (
                   <div className="mt-3 flex gap-2">
-                    <Button onClick={() => markPaid(u)} className="flex-1">Marcar pagado</Button>
+                    <Button onClick={() => markPaid(u, payYm, period === currentMonthKey() ? todayISO() : `${period}-01`)} className="flex-1">Marcar pagado</Button>
                     {u.tenantPhone && (
                       <button
-                        onClick={() => remind(u)}
+                        onClick={() => remind(u, payYm, dueDateIn(u, payYm))}
                         className="grid w-11 shrink-0 place-items-center rounded-lg bg-[#25D366] text-white hover:bg-[#1ebe5b]"
                         title="Recordar el pago por WhatsApp"
                         aria-label="Recordar el pago por WhatsApp"

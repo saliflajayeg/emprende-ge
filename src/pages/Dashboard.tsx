@@ -14,6 +14,7 @@ import TxForm from '../components/TxForm'
 import QuickExpenseForm from '../components/QuickExpenseForm'
 import PendingRequests from '../components/PendingRequests'
 import ActivityCards from '../components/ActivityCards'
+import { RentAlert } from '../components/RentReminders'
 import PersonalPanel from '../components/PersonalPanel'
 import InvoiceForm from '../components/InvoiceForm'
 import MonthPanel from '../components/MonthPanel'
@@ -152,6 +153,7 @@ export default function Dashboard() {
       </button>
 
       <PendingRequests />
+      {enabled.includes('rentals') && <RentAlert bid={bid} />}
 
       {/* Citas, trabajos, alquileres, fichas… según el negocio */}
       <ActivityCards bid={bid} enabled={enabled} businessType={current?.businessType} recordsLabel={current?.recordsLabel} hideMoney />
