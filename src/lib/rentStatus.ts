@@ -5,7 +5,7 @@ import { monthLabel } from './format'
 // informe del mes y el informe personalizado, para que los tres digan lo mismo.
 
 // Meses que cubre cada frecuencia de pago (trimestral = 3 meses seguidos).
-export const SPAN: Record<RentFreq, number> = { monthly: 1, bimonthly: 2, quarterly: 3, semiannual: 6, annual: 12 }
+export const SPAN: Record<RentFreq, number> = { monthly: 1, bimonthly: 2, quarterly: 3, fourmonthly: 4, semiannual: 6, annual: 12 }
 export const mIdx = (ym: string) => { const [y, m] = ym.split('-').map(Number); return y * 12 + (m - 1) }
 export const ymFromIdx = (i: number) => `${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}`
 

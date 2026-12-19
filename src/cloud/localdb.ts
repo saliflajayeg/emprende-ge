@@ -17,7 +17,7 @@ export type ApptStatus = 'pending' | 'done' | 'cancelled'
 export type JobStatus = 'pending' | 'in_progress' | 'done'
 export type UnitType = 'apartment' | 'room' | 'commercial' | 'other'
 export type UnitStatus = 'occupied' | 'vacant'
-export type RentFreq = 'monthly' | 'bimonthly' | 'quarterly' | 'semiannual' | 'annual'
+export type RentFreq = 'monthly' | 'bimonthly' | 'quarterly' | 'fourmonthly' | 'semiannual' | 'annual'
 
 interface Base {
   id: string

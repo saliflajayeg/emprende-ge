@@ -1,7 +1,8 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useNavigate } from 'react-router-dom'
 import { ldb } from '../cloud/localdb'
-import { money, todayISO, currentMonthKey, rentPeriodKey } from '../lib/format'
+import { money, todayISO, currentMonthKey } from '../lib/format'
+import { rentStatuses } from '../lib/rentStatus'
 
 // Fila de tarjetas de actividad que se adapta a lo que hace cada negocio.
 // Cada tarjeta es tocable y lleva a su sección. Prioriza el DÍA (ventas/citas/
@@ -91,23 +92,18 @@ export default function ActivityCards({
     cards.push({ key: 'jobs', icon: '🛠️', value: String(n), label: 'Trabajos de hoy', sub: n === 0 ? 'Nada vence hoy' : 'Vencen hoy', tone: n > 0 ? 'bad' : 'default', to: '/trabajos' })
   }
 
-  // Cobros de alquiler del mes (X de Y ocupadas) + barra de progreso
+  // Cobros de alquiler del mes (X de Y a quienes les toca pagar) + barra de progreso
   if (hasRentals) {
-    const occupied = (units ?? []).filter((u) => u.status === 'occupied')
-    const isPaid = (u: (typeof occupied)[number]) =>
-      (rentTx ?? []).some((t) => t.unitId === u.id && t.period === rentPeriodKey(u.frequency ?? 'monthly', month))
-    const paid = occupied.filter(isPaid)
-    const paidCount = paid.length
-    const total = occupied.length
-    const collected = paid.reduce((s, u) => s + (u.rent || 0), 0)
-    const expected = occupied.reduce((s, u) => s + (u.rent || 0), 0)
-    const pending = Math.max(0, expected - collected)
+    const statuses = rentStatuses(units ?? [], rentTx ?? [], month, month)
+    const total = statuses.length
+    const paidCount = statuses.filter((x) => x.state === 'paid').length
+    const pending = statuses.filter((x) => x.state === 'pending').reduce((s, x) => s + (x.unit.rent || 0), 0)
     cards.push({
       key: 'rentals',
       icon: '🏠',
       value: `${paidCount}/${total}`,
       label: 'Cobros del mes',
-      sub: total === 0 ? 'Sin unidades' : pending > 0 ? `Faltan ${money(pending)}` : 'Todo cobrado ✓',
+      sub: !units?.length ? 'Sin unidades' : total === 0 ? 'Nada que cobrar' : pending > 0 ? `Faltan ${money(pending)}` : 'Todo cobrado ✓',
       tone: pending > 0 ? 'bad' : 'good',
       to: '/alquileres',
       progress: total ? paidCount / total : 0,

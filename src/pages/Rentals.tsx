@@ -13,8 +13,8 @@ import { SPAN, mIdx, ymFromIdx, payStart, paymentFor as paymentForMonth, isDueMo
 
 const TYPE_LABEL: Record<UnitType, string> = { apartment: 'Apartamento', room: 'Habitación', commercial: 'Local', other: 'Otro' }
 
-const FREQ_LABEL: Record<RentFreq, string> = { monthly: 'Mensual', bimonthly: 'Bimensual', quarterly: 'Trimestral', semiannual: 'Semestral', annual: 'Anual' }
-const FREQ_UNIT: Record<RentFreq, string> = { monthly: 'mes', bimonthly: 'bimestre', quarterly: 'trimestre', semiannual: 'semestre', annual: 'año' }
+const FREQ_LABEL: Record<RentFreq, string> = { monthly: 'Mensual', bimonthly: 'Bimensual', quarterly: 'Trimestral', fourmonthly: 'Cuatrimestral', semiannual: 'Semestral', annual: 'Anual' }
+const FREQ_UNIT: Record<RentFreq, string> = { monthly: 'mes', bimonthly: 'bimestre', quarterly: 'trimestre', fourmonthly: 'cuatrimestre', semiannual: 'semestre', annual: 'año' }
 
 // Desplaza un mes 'YYYY-MM' n meses (aritmética en UTC)
 function shiftMonth(period: string, n: number): string {
@@ -96,6 +96,7 @@ function UnitForm({ existing, onDone }: { existing?: Unit; onDone: () => void })
             <option value="monthly">Mensual</option>
             <option value="bimonthly">Bimensual (cada 2 meses)</option>
             <option value="quarterly">Trimestral (cada 3 meses)</option>
+            <option value="fourmonthly">Cuatrimestral (cada 4 meses)</option>
             <option value="semiannual">Semestral (cada 6 meses)</option>
             <option value="annual">Anual</option>
           </Select>
