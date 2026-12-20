@@ -218,6 +218,14 @@ export default function CloudLayout({ children }: { children: ReactNode }) {
               emprendege.mercadosemu.com
             </a>
             <a href="#/privacidad" className="text-xs font-medium text-slate-500 hover:underline">Privacidad</a>
+            <a
+              href="https://alfanube.mercadosemu.com/?ref=gemprende"
+              target="_blank"
+              rel="noopener"
+              className="mt-2 flex items-center gap-2 text-xs text-slate-400 hover:text-slate-600"
+            >
+              Desarrollado por <img src="/alfanube.svg" alt="Alfa Nube" width={94} height={16} className="block h-4 w-auto" />
+            </a>
           </div>
         </footer>
       </div>

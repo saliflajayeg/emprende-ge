@@ -220,6 +220,15 @@ export default function AuthScreen() {
             </li>
           ))}
         </ul>
+
+        <a
+          href="https://alfanube.mercadosemu.com/?ref=gemprende"
+          target="_blank"
+          rel="noopener"
+          className="mx-auto flex w-fit items-center gap-2 pb-2 text-xs text-slate-400 hover:text-slate-600"
+        >
+          Desarrollado por <img src="/alfanube.svg" alt="Alfa Nube" width={94} height={16} className="block h-4 w-auto" />
+        </a>
       </div>
     </div>
   )
