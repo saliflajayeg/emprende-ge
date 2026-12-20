@@ -206,8 +206,8 @@ export default function AuthScreen() {
             </div>
 
             <p className="mt-4 text-center text-xs leading-relaxed text-slate-500">
-              <b className="text-slate-700">Tus datos son tuyos.</b> Solo tú y quien invites veis tu negocio; el equipo de
-              GEmprende solo ve totales del mes. <a href="#/privacidad" className="font-semibold text-teal-700 underline">Más información</a>
+              <b className="text-slate-700">Tus datos son tuyos.</b> Se guardan en la nube para protegerlos y para que
+              puedas usar GEmprende en otro teléfono u ordenador. <a href="#/privacidad" className="font-semibold text-teal-700 underline">Más información</a>
             </p>
           </div>
         </div>

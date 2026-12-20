@@ -8,10 +8,9 @@ import CreateBusiness from './CreateBusiness'
 import PullToRefresh from '../components/PullToRefresh'
 import { ModuleIcon } from '../components/icons'
 import { Modal } from '../components/ui'
-import { CloudCheck, ArrowsClockwise, WifiSlash, List, Plus, SignOut, X, CaretDown, CaretRight, CheckCircle, Info, ShieldCheck } from '@phosphor-icons/react'
+import { CloudCheck, ArrowsClockwise, WifiSlash, List, Plus, SignOut, X, CaretDown, CaretRight, CheckCircle, Info } from '@phosphor-icons/react'
 
 const MAX_BUSINESSES = 5
-const PRIVACY_SEEN = 'gemprende-privacidad-2026-10'
 
 // Cuenta con la que se ha entrado, legible: los teléfonos usan un correo interno
 // (222123456@telefono.gemprende.app) que mostramos como "teléfono 222 123 456".
@@ -88,9 +87,6 @@ export default function CloudLayout({ children }: { children: ReactNode }) {
   const [adding, setAdding] = useState(false)
   const [picker, setPicker] = useState(false)
   const [notice, setNotice] = useState('')
-  // Aviso único de privacidad para quien ya usaba la app antes del cambio
-  const [privacyNews, setPrivacyNews] = useState(() => { try { return !localStorage.getItem(PRIVACY_SEEN) } catch { return false } })
-  const closePrivacyNews = () => { setPrivacyNews(false); try { localStorage.setItem(PRIVACY_SEEN, '1') } catch { /* */ } }
   const addFrom = useRef<{ id: string; name: string } | null>(null)
   const navigate = useNavigate()
   const atMax = businesses.length >= MAX_BUSINESSES
@@ -180,16 +176,6 @@ export default function CloudLayout({ children }: { children: ReactNode }) {
         </header>
 
         <main className="mx-auto w-full min-w-0 max-w-5xl flex-1 px-4 pb-6 pt-4 sm:p-6">
-          {privacyNews && (
-            <div className="mb-4 flex items-start gap-3 rounded-2xl bg-teal-50 p-3.5 text-sm text-teal-900 ring-1 ring-teal-100">
-              <ShieldCheck size={22} weight="duotone" className="mt-0.5 shrink-0 text-teal-700" />
-              <div className="flex-1">
-                <b>Tus datos son tuyos.</b> Solo tú y quien invites veis tu negocio. El equipo de GEmprende solo ve totales del mes, nunca tus clientes ni tus facturas.{' '}
-                <a href="#/privacidad" onClick={closePrivacyNews} className="font-semibold underline">Más información</a>
-              </div>
-              <button onClick={closePrivacyNews} aria-label="Cerrar aviso" className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-teal-800/70"><X size={14} weight="bold" /></button>
-            </div>
-          )}
           {notice && (
             <div role="status" className="mb-4 flex items-start gap-2.5 rounded-2xl bg-slate-900 p-3.5 text-sm font-medium text-white">
               <Info size={20} weight="fill" className="mt-0.5 shrink-0 text-teal-300" />

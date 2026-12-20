@@ -55,8 +55,8 @@ export default function PrivacyCard() {
     <Card>
       <h2 className="mb-1 flex items-center gap-2 font-semibold text-slate-800"><ShieldCheck size={20} weight="duotone" className="text-teal-700" /> Privacidad y tus datos</h2>
       <p className="text-sm text-slate-600">
-        Solo tú y quien invites veis tu negocio. El equipo de GEmprende solo ve <b>totales del mes</b> (ventas, gastos,
-        lo que te deben) para ayudarte y hacer estadísticas anónimas. <b>No puede ver</b> tus clientes, tus facturas ni tus fichas.
+        Tus datos son tuyos. Se guardan en la nube para protegerlos y para que puedas usar GEmprende en otro
+        teléfono u ordenador. Nunca los vendemos.
       </p>
       <a href="#/privacidad" className="mt-2 inline-flex min-h-9 items-center gap-1 text-sm font-semibold text-teal-700">Leer la política de privacidad <ArrowSquareOut size={14} /></a>
       <div className="mt-3 flex flex-wrap gap-2">
