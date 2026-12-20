@@ -82,13 +82,31 @@ export default function AdminPanel() {
         supabase.rpc('admin_sector_stats', { p_min: 5 }),
         supabase.from('members').select('business_id,role'),
       ])
-      if (st.error) setStatsError('Falta ejecutar supabase/migracion_privacidad.sql en Supabase.')
       setBiz((b ?? []).map((r) => keysToCamel<BizRow>(r)))
-      // Postgres devuelve numeric como texto: se convierte a número.
-      setStats(((st.data ?? []) as any[]).map((r) => ({
-        businessId: r.business_id, month: r.month, lastActivity: r.last_activity,
-        income: +r.income, expense: +r.expense, pendingIn: +r.pending_in, movements: +r.movements, invoices: +r.invoices,
-      })))
+      if (st.error) {
+        // Base de datos aún sin migracion_privacidad.sql: se calculan los mismos
+        // totales leyendo los movimientos, como antes.
+        setStatsError('Falta ejecutar supabase/migracion_privacidad.sql en Supabase.')
+        const { data: t } = await supabase.from('transactions').select('business_id,kind,amount,date,status')
+        const agg = new Map<string, StatRow>()
+        for (const r of (t ?? []) as any[]) {
+          const month = String(r.date).slice(0, 7)
+          const k = `${r.business_id}|${month}`
+          const s = agg.get(k) ?? { businessId: r.business_id, month, income: 0, expense: 0, pendingIn: 0, movements: 0, invoices: 0, lastActivity: null }
+          const amt = +r.amount || 0
+          if (r.kind === 'income') { s.income += amt; if (r.status === 'pending') s.pendingIn += amt } else s.expense += amt
+          s.movements++
+          if (!s.lastActivity || r.date > s.lastActivity) s.lastActivity = r.date
+          agg.set(k, s)
+        }
+        setStats([...agg.values()])
+      } else {
+        // Postgres devuelve numeric como texto: se convierte a número.
+        setStats(((st.data ?? []) as any[]).map((r) => ({
+          businessId: r.business_id, month: r.month, lastActivity: r.last_activity,
+          income: +r.income, expense: +r.expense, pendingIn: +r.pending_in, movements: +r.movements, invoices: +r.invoices,
+        })))
+      }
       setSectors(((sec.data ?? []) as any[]).map((r) => ({
         sector: r.sector, month: r.month, businesses: +r.businesses, avgIncome: +r.avg_income, avgExpense: +r.avg_expense,
         avgNet: +r.avg_net, pctLosing: +r.pct_losing, totalIncome: +r.total_income,
