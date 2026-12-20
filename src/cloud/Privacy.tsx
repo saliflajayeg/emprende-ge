@@ -48,7 +48,7 @@ export default function Privacy() {
 
         <Block icon={<Eye size={20} weight="duotone" />} title="Quién puede ver tu negocio">
           <p><b>Tú</b> y las personas que tú invites (por ejemplo, un empleado). Nadie más puede abrir tu negocio.</p>
-          <p>El <b>equipo de GEmprende</b> solo puede ver, de cada negocio: el nombre, el tipo de negocio y
+          <p>El <b>equipo de GEmprende</b> solo puede ver, de cada negocio: el nombre del negocio y de su dueño, el tipo de negocio, cuántas personas lo usan y
             <b> los totales de cada mes</b> (cuánto has vendido, gastado y te deben, y cuántos movimientos has apuntado).</p>
         </Block>
 
